@@ -58,6 +58,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "settle",
       "unsettle",
       "archive",
+      "archive_if_idle",
       "unarchive",
       "mark_unread",
     ]),

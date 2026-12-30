@@ -3774,6 +3774,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.archive"),
+    onlyIfIdle: Schema.optional(Schema.Literal(true)),
     commandId: CommandId,
     threadId: ThreadId,
   }),

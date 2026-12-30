@@ -65,3 +65,16 @@ t3 thread list
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.
 - `t3 thread settle` moves a finished thread out of the active list, as Settle does in the app. A new message brings it back, or run `t3 thread unsettle`.
 - `t3 thread show --json` gives each message `createdBy` (`user`, `agent`, or `system`), `creationSource`, and `senderThreadId`. `creationSource` records how the message reached the thread (`web`, `mobile`, `mcp`, `provider`, or `server`). For messages sent from the composer, the web and desktop apps use `web` and the mobile app uses `mobile`. The Nitro mobile trial uses `mobile` for new chats and `web` for follow-ups. `mcp` covers sends from another thread, an outside agent, or a `t3 thread` command. A person's answer to an agent's question can have `creationSource` set to `server`. A `null` `createdBy` or `creationSource` means that detail is unknown. A `null` `senderThreadId` means no thread on this machine is recorded as the sender. A sender on a linked machine is not shown.
+
+### Preview and archive inactive subagents
+
+Run `t3 thread archive-subagents PARENT_ID` on the host to list direct subagents last updated at least 24 hours ago. Change the cutoff with `--older-than-hours 4`. Add `--json` for scripts.
+
+```sh
+t3 thread archive-subagents PARENT_ID --older-than-hours 4
+t3 thread archive-subagents PARENT_ID --older-than-hours 4 --apply
+```
+
+The second command scans again and archives eligible threads, including completed, cancelled, failed and idle children. It skips children with descendants, pending work, open pull requests, pins or snoozes. A long-running agent stays active regardless of age. Only local threads are eligible. Provider tasks without a thread stay in the history.
+
+Archiving removes the child from the Subagents panel. You can restore it from the archive. Each archive is separate, so if the server refuses a newly busy child, earlier archives still stand. Run the preview again before retrying. Both the CLI and server must support this cleanup.

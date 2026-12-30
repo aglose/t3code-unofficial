@@ -6081,6 +6081,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
+    if (
+      command.type === "thread.archive" &&
+      command.onlyIfIdle &&
+      archive &&
+      (archive.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+        archive.runtimeRequests.length > 0)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} has pending work. Refusing to interrupt it.`,
+      });
+    }
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({

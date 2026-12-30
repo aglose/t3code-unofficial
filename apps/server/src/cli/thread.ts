@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -1588,10 +1589,121 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
     ),
   );
 
+export const archiveSubagents = Effect.fn("cli.thread.archiveSubagents")(function* (
+  tools: ThreadTools,
+  parentId: ThreadId,
+  cutoff: number,
+  apply: boolean,
+) {
+  const { thread: parent } = yield* readLatestMessages(tools, parentId, 0);
+  const candidates = new Map<ThreadId, OrchestratorMcpThreadListRow>();
+  const parents = new Set<ThreadId>();
+  // Archiving changes the listing's offsets. Finish paging before making any changes.
+  let cursor: number | null = 0;
+  while (cursor !== null) {
+    const page: OrchestratorMcpThreadListResult = yield* tools.call(
+      "t3_thread_list",
+      { projectId: parent.projectId, includeSubagents: true, limit: 100, cursor },
+      OrchestratorMcpThreadListResult,
+    );
+    for (const row of page.threads) {
+      if (row.parentThreadId != null) parents.add(row.parentThreadId);
+      if (
+        row.parentThreadId === parentId &&
+        row.relationshipToParent === "subagent" &&
+        row.threadId !== parentId &&
+        Date.parse(row.updatedAt) <= cutoff &&
+        ["idle", "failed", "completed", "interrupted", "cancelled", "rolled_back"].includes(
+          row.status,
+        )
+      ) {
+        candidates.set(row.threadId, row);
+      }
+    }
+    cursor = page.nextCursor;
+  }
+
+  const results = [];
+  for (const [threadId, row] of candidates) {
+    if (parents.has(threadId)) continue;
+    const { thread } = yield* readLatestMessages(tools, threadId, 0);
+    if (
+      thread.parentThreadId !== parentId ||
+      thread.relationshipToParent !== "subagent" ||
+      thread.status !== row.status ||
+      thread.updatedAt !== row.updatedAt ||
+      thread.activeRunId !== null ||
+      thread.pendingRequestCount !== 0 ||
+      thread.archived ||
+      thread.pinned ||
+      thread.snoozed ||
+      thread.movedTo ||
+      thread.delegatedFrom ||
+      thread.blockedOnThreadWait ||
+      thread.pendingBackgroundTasks?.length ||
+      thread.usageLimitResetAt ||
+      thread.openPullRequestCount ||
+      thread.linkedPullRequest
+    )
+      continue;
+    if (apply) {
+      yield* tools.call(
+        "t3_thread_organize",
+        { threadId, action: "archive_if_idle" },
+        ThreadOrganized,
+      );
+    }
+    results.push({
+      threadId,
+      title: thread.title,
+      status: thread.status,
+      updatedAt: thread.updatedAt,
+    });
+  }
+  return results;
+});
+
+const archiveSubagentsCommand = Command.make("archive-subagents", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  hours: Flag.Int("older-than-hours").pipe(
+    Flag.withSchema(NonNegativeInt),
+    Flag.withDescription("Minimum hours since the last update. Defaults to 24."),
+    Flag.withDefault(24),
+  ),
+  apply: Flag.Boolean("apply").pipe(
+    Flag.withDescription("Archive the matching threads. Defaults to a preview."),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Preview or archive inactive direct subagents of one parent thread."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const parentId = yield* decodeThreadId(flags.thread);
+      const cutoff = (yield* Clock.currentTimeMillis) - flags.hours * 3_600_000;
+      const threads = yield* withThreadTools(flags, (tools) =>
+        archiveSubagents(tools, parentId, cutoff, flags.apply),
+      );
+      if (flags.json) return yield* printJson({ applied: flags.apply, threads });
+      for (const thread of threads) {
+        yield* Console.log(
+          `${thread.threadId}  ${thread.status}  ${thread.updatedAt}  ${thread.title}`,
+        );
+      }
+      yield* Console.log(
+        flags.apply
+          ? `Archived ${threads.length}.`
+          : `Preview: ${threads.length} eligible. Use --apply to archive.`,
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
+    archiveSubagentsCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
