@@ -531,6 +531,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
+        case "archive_if_idle":
+          command = { ...common, type: "thread.archive", onlyIfIdle: true };
+          break;
         case "snooze":
           command = {
             ...common,

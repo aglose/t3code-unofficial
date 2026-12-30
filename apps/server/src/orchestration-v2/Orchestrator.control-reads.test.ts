@@ -1047,6 +1047,15 @@ it.effect(
       // Archive and deletion read transfer history to find side chats.
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
         WHERE target_thread_id = ${threadId}`;
+      const blocked = yield* orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("guarded-archive-with-queued-work"),
+          threadId,
+          onlyIfIdle: true,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(blocked.cause), "pending work");
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("archive-with-old-history"),

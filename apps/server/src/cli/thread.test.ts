@@ -27,6 +27,7 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
+  archiveSubagents,
   launchModelSelection,
   readLatestMessages,
   resolveProject,
@@ -745,6 +746,63 @@ const scriptedTools = (script: Record<string, Array<unknown>>) => {
   }) as ThreadTools["call"];
   return { tools: { call } satisfies ThreadTools, calls };
 };
+
+it.effect(
+  "archive-subagents previews only inactive leaves and rechecks them before archiving",
+  () =>
+    Effect.gen(function* () {
+      const child = {
+        threadId: "cancelled",
+        parentThreadId: threadId,
+        relationshipToParent: "subagent",
+        updatedAt: "2026-01-01T00:00:00Z",
+        status: "cancelled",
+        activeRunId: null,
+        pendingRequestCount: 0,
+      };
+      const cutoff = Date.parse("2026-01-02T00:00:00Z");
+      for (const apply of [false, true]) {
+        const { tools, calls } = scriptedTools({
+          t3_thread_list: [
+            {
+              threads: [
+                child,
+                { ...child, threadId: "busy", status: "running" },
+                { ...child, threadId: "new", updatedAt: "2026-01-03T00:00:00Z" },
+                { ...child, threadId: "other", parentThreadId: "another" },
+                { ...child, threadId: "coordinator", status: "idle" },
+              ],
+              nextCursor: 5,
+            },
+            {
+              threads: [
+                { ...child, threadId: "nested", parentThreadId: "coordinator" },
+                { ...child, threadId: "resumed" },
+                { ...child, threadId: "approval" },
+              ],
+              nextCursor: null,
+            },
+          ],
+          t3_thread_read: [
+            { thread: { projectId: "project" } },
+            { thread: child },
+            { thread: { ...child, threadId: "resumed", status: "running" } },
+            { thread: { ...child, threadId: "approval", pendingRequestCount: 1 } },
+          ],
+          t3_thread_organize: apply ? [{ sequence: 1 }] : [],
+        });
+        const result = yield* archiveSubagents(tools, threadId, cutoff, apply);
+        assert.deepStrictEqual(
+          result.map((row) => row.threadId),
+          ["cancelled"],
+        );
+        assert.deepStrictEqual(
+          calls.filter((call) => call.tool === "t3_thread_organize").map((call) => call.args),
+          apply ? [{ threadId: "cancelled", action: "archive_if_idle" }] : [],
+        );
+      }
+    }),
+);
 
 it.effect("--wait follows the sent run to its continuation's terminal status", () =>
   Effect.gen(function* () {
